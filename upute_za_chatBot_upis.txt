@@ -1,0 +1,21 @@
+SERVICE - bira koji je servis
+
+CATEGORY - kategorija servisa
+
+Asset - ASSET NOT ADMINISTRATED
+
+Security ticket - ako je crowdstrike ili SOC vezan za crowdstrike ili detekciju
+
+Priority - već smo napisali
+
+Type - Uvijek bude not applicable
+
+Responsibility - ništa
+Start -nek ostane kako je 
+End - ništa
+Time consumption i Inovice isto ništa
+Assignee - to ćemo kasnije neki sustavić napraviti da se zna, ali za sada samo će stavljati na AG IT Poreč, ako je za infrastrukturu, a ako je aplikativa onda je za cure iz aplikative:
+
+Ako su problemi sa EBA-om ili sa Opera Gastro razlike - Ella
+Operativna Virga i Gastro, kase Mish-Gastro - Sara
+

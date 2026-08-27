@@ -1,0 +1,46 @@
+treba napraviti scraper za new drafts (odnosno nove skice)
+
+dakle da batch processing tipa spremamo svakih 1 minutu ili 2 ili 5 jedan tipa json file 
+(naravno ti prati da li se slažeš sa svime ovime šta ti ja pričam)
+
+i da spremi ko šalje draft, da spremi šta piše u draftu, da vidi a onog ko šalje di 
+radi iz kojeg je odjela, jer će kasnije te json-e (ili što već) čitati AI chatbot i on
+će onda upisivati šta je za koga (aplikativa, infrastruktura itd.), ubiti dodjeljivati
+će tickete, draftove će pretvarati u aktivne tickete...
+
+i trebalo bi odmah staviti kada se od drafta radi ticket, dal je to incident ili request...
+Onda treba odabrati kategoriju odnosno da se stavi koji su oni odjel ili nešto najbliže tome
+imovina je uvijek asset not administreted
+I treba Ai shvatiti koji je prioritet, dakle kolika je 
+hitnost tog ticketa (1 - jako, 5 - malo)
+s tim da 1 je kada baš "gori" (padne mreža u  cijelom valamaru ili je neka 
+veća funkcionalnost onesposobljena na nivou cijelog poduzeća), 5 je kada je neki
+planirani zahtjev koji ne zahtjeva nikakvu hitnoću (nije vremenski pre bitan)
+
+i onda poslije svega toga se treba zadužiti osoba
+
+
+
+1. PROVJERA GPU/KONTEJNERA        ← SAD SMO OVDJE
+             ↓
+2. Qwen3-14B-AWQ container
+             ↓
+3. Test API-ja
+             ↓
+4. Excel → očišćeni ticketi
+             ↓
+5. Qdrant + embeddings
+             ↓
+6. Novi ticket → slični stari ticketi
+             ↓
+7. Qwen odlučuje:
+   Incident / Request
+   Application / Infrastructure
+   grupa
+   osoba
+   kategorija
+   confidence
+             ↓
+8. tek onda spajanje na Service Desk
+
+
