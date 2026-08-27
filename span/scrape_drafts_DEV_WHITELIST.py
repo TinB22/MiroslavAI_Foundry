@@ -25,6 +25,12 @@ SPAN_URL = "https://servicedesk.valamar.com/#/ticket/draft/list?filter=new"
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+DEV_ALLOWED_DRAFTS_FILE = (
+    BASE_DIR
+    / "config"
+    / "dev_allowed_drafts.json"
+)
+
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(
     parents=True,
@@ -56,6 +62,27 @@ LOGIN_TIMEOUT = 300_000
 
 
 # POMOĆNE FUNKCIJE
+
+def load_dev_allowed_draft_ids():
+    if not DEV_ALLOWED_DRAFTS_FILE.exists():
+        return None
+
+    with DEV_ALLOWED_DRAFTS_FILE.open(
+        "r",
+        encoding="utf-8",
+    ) as f:
+        data = json.load(f)
+
+    ids = data.get(
+        "allowed_draft_ids",
+        []
+    )
+
+    return {
+        str(x).strip()
+        for x in ids
+        if str(x).strip()
+    }
 
 def clean_text(text):
     """
@@ -194,8 +221,14 @@ def wait_for_span_drafts(page):
 
 def get_drafts_from_list(page):
     """
-    Čita sve trenutno prikazane draftove
-    na stranici New ticket drafts.
+    Čita draft listu, ali u DEV modu vraća SAMO draftove
+    dopuštene u config/dev_allowed_drafts.json.
+
+    Važno:
+    - ostale draftove samo vidi na listi
+    - ne otvara ih
+    - ne sprema ih u span_drafts.json
+    - ne šalje ih AI pipelineu
     """
 
     selector = (
@@ -204,45 +237,53 @@ def get_drafts_from_list(page):
     )
 
     try:
-
         page.wait_for_selector(
             selector,
             timeout=PAGE_TIMEOUT
         )
 
     except PlaywrightTimeoutError:
-
         print()
         print("Lista postoji, ali nisam pronašao niti jedan draft.")
-
         return []
 
     rows = page.locator(selector)
-
     count = rows.count()
 
     print()
     print("=" * 70)
-    print(f"PRONAĐENO DRAFTOVA: {count}")
+    print(f"PRONAĐENO DRAFTOVA U SPAN-U: {count}")
     print("=" * 70)
     print()
 
+    allowed_ids = load_dev_allowed_draft_ids()
+
+    if allowed_ids is None:
+        raise RuntimeError(
+            "DEV SAFETY STOP: config/dev_allowed_drafts.json ne postoji. "
+            "U development modu scraper se neće pokrenuti bez whiteliste."
+        )
+
+    if not allowed_ids:
+        raise RuntimeError(
+            "DEV SAFETY STOP: allowed_draft_ids je prazan."
+        )
+
+    print("DEV whitelist:")
+    for draft_id in sorted(allowed_ids):
+        print("-", draft_id)
+
     drafts = []
+    ignored = []
 
     for i in range(count):
-
         row = rows.nth(i)
 
         try:
-
             draft_id = (
                 row.get_attribute("data-id")
                 or ""
-            )
-
-            # ---------------------------------------------
-            # LINK
-            # ---------------------------------------------
+            ).strip()
 
             link = row.locator(
                 'a[href*="/ticket/draft/edit/"]'
@@ -251,15 +292,10 @@ def get_drafts_from_list(page):
             href = ""
 
             if link.count() > 0:
-
                 href = (
                     link.get_attribute("href")
                     or ""
                 )
-
-            # ---------------------------------------------
-            # NASLOV
-            # ---------------------------------------------
 
             title = safe_text(
                 row.locator(
@@ -268,49 +304,68 @@ def get_drafts_from_list(page):
             )
 
             if not title and link.count() > 0:
-
                 title = safe_text(
                     link.locator("strong")
                 )
 
-            # ---------------------------------------------
-            # CIJELI TEKST REDA
-            # ---------------------------------------------
-
             try:
-
                 row_text = clean_text(
                     row.inner_text()
                 )
-
             except Exception:
-
                 row_text = ""
 
+            # ------------------------------------------------
+            # DEV WHITELIST FILTER
+            # ------------------------------------------------
+            if draft_id not in allowed_ids:
+                ignored.append(
+                    {
+                        "draft_id": draft_id,
+                        "title": title,
+                    }
+                )
+
+                print(
+                    f"[IGNORIRAM] "
+                    f"{draft_id} - {title}"
+                )
+
+                continue
+
             draft = {
-
                 "draft_id": draft_id,
-
                 "title": title,
-
                 "href": href,
-
-                "list_text": row_text
+                "list_text": row_text,
             }
 
             drafts.append(draft)
 
             print(
-                f"[{i + 1}/{count}] "
+                f"[DOZVOLJEN] "
                 f"{draft_id} - {title}"
             )
 
         except Exception as e:
-
             print(
                 f"[{i + 1}/{count}] "
                 f"Greška kod čitanja reda: {e}"
             )
+
+    print()
+    print("=" * 70)
+    print("DEV DRAFT WHITELIST REZULTAT")
+    print("=" * 70)
+    print("Ukupno u SPAN-u:", count)
+    print("Dozvoljeno:", len(drafts))
+    print("Ignorirano:", len(ignored))
+
+    if not drafts:
+        print()
+        print(
+            "Nijedan whitelistani DEV draft trenutno nije na listi."
+        )
 
     return drafts
 

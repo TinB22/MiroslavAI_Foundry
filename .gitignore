@@ -17,3 +17,6 @@ results/span_debug/
 models/
 qdrant_storage/
 *.json
+
+data/clean/
+*.csv

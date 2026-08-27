@@ -6,7 +6,11 @@ from playwright.sync_api import sync_playwright
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PROFILE_DIR = BASE_DIR / "span_browser_profile"
-DECISION_FILE = BASE_DIR / "data" / "ai_decision_latest.json"
+DECISION_FILE = (
+    BASE_DIR
+    / "data"
+    / "ai_decision_latest.json"
+)
 DEBUG_DIR = BASE_DIR / "results" / "span_debug"
 RUN_LOG_DIR = BASE_DIR / "results" / "span_writer_runs"
 
@@ -95,64 +99,180 @@ def select_span_value(page, data_rpa, target, wait_ms=700):
     print(f"POSTAVLJAM {data_rpa}: {target}")
     print("=" * 70)
 
-    field = page.locator(f'select[data-rpa="{data_rpa}"]').first
+    field = page.locator(
+        f'select[data-rpa="{data_rpa}"]'
+    ).first
 
     if field.count() == 0:
-        raise RuntimeError(f"Nema polja {data_rpa}")
+        raise RuntimeError(
+            f"Nema polja {data_rpa}"
+        )
 
+    # Čekamo da SPAN omogući polje.
+    # Ovo je bitno npr. za Category nakon odabira Servicea.
     for _ in range(40):
         if not field.is_disabled():
             break
+
         page.wait_for_timeout(250)
 
     if field.is_disabled():
-        raise RuntimeError(f"Polje {data_rpa} je disabled")
-
-    container = get_select2_container(field)
-    if container is None:
-        raise RuntimeError(f"Nema Select2 containera za {data_rpa}")
-
-    container.locator(".select2-selection").first.click()
-    page.wait_for_timeout(250)
-
-    search = page.locator(".select2-search__field:visible")
-    if search.count() > 0:
-        search.last.fill(str(target))
-        page.wait_for_timeout(600)
-
-    options = page.locator(
-        ".select2-results__option:visible:not([aria-disabled='true'])"
-    )
-
-    texts = []
-    for i in range(options.count()):
-        txt = norm(options.nth(i).inner_text())
-        texts.append(txt)
-        print(f"[{i}] {txt}")
-
-    chosen = None
-
-    for i, txt in enumerate(texts):
-        if txt.casefold() == str(target).casefold():
-            chosen = options.nth(i)
-            break
-
-    if chosen is None:
-        matches = [
-            (i, txt) for i, txt in enumerate(texts)
-            if str(target).casefold() in txt.casefold()
-        ]
-        if len(matches) == 1:
-            chosen = options.nth(matches[0][0])
-
-    if chosen is None:
-        page.keyboard.press("Escape")
         raise RuntimeError(
-            f"Nema matcha za {data_rpa}='{target}'. Opcije={texts[:25]}"
+            f"Polje {data_rpa} je disabled"
         )
 
-    chosen.click()
-    page.wait_for_timeout(wait_ms)
+    container = get_select2_container(field)
+
+    if container is None:
+        raise RuntimeError(
+            f"Nema Select2 containera za {data_rpa}"
+        )
+
+    # Otvori dropdown
+    container.locator(
+        ".select2-selection"
+    ).first.click()
+
+    page.wait_for_timeout(250)
+
+    # Ako postoji Select2 search box, tražimo target.
+    search = page.locator(
+        ".select2-search__field:visible"
+    )
+
+    if search.count() > 0:
+        search.last.fill(str(target))
+        page.wait_for_timeout(700)
+
+    options = page.locator(
+        ".select2-results__option"
+        ":visible"
+        ":not([aria-disabled='true'])"
+    )
+
+    # --------------------------------------------------------
+    # 1. EXACT MATCH
+    #
+    # Ne iteriramo kroz cijelu listu jer Select2 može
+    # dinamički promijeniti DOM dok čitamo rezultate.
+    # --------------------------------------------------------
+
+    exact = options.filter(
+        has_text=re.compile(
+            rf"^\s*{re.escape(str(target))}\s*$",
+            re.I,
+        )
+    )
+
+    if exact.count() > 0:
+        chosen = exact.first
+
+        txt = norm(
+            chosen.inner_text(timeout=3000)
+        )
+
+        print("Exact match:", txt)
+
+        chosen.click()
+
+        page.wait_for_timeout(wait_ms)
+
+        print(
+            f"{data_rpa} postavljen:",
+            txt,
+        )
+
+        return txt
+
+    # --------------------------------------------------------
+    # 2. FALLBACK
+    #
+    # Ako exact nije pronađen, uzmemo samo mali snapshot
+    # trenutno vidljivih rezultata.
+    # --------------------------------------------------------
+
+    texts = []
+
+    count = min(
+        options.count(),
+        20,
+    )
+
+    for i in range(count):
+        try:
+            option = options.nth(i)
+
+            txt = norm(
+                option.inner_text(
+                    timeout=1000
+                )
+            )
+
+            if txt:
+                texts.append(
+                    (i, txt)
+                )
+                print(f"[{i}] {txt}")
+
+        except Exception:
+            # Select2 je možda upravo promijenio DOM.
+            continue
+
+    matches = [
+        (i, txt)
+        for i, txt in texts
+        if str(target).casefold()
+        in txt.casefold()
+    ]
+
+    if len(matches) == 1:
+        index, txt = matches[0]
+
+        try:
+            options.nth(index).click(
+                timeout=3000
+            )
+        except Exception:
+            # DOM se možda ponovno promijenio.
+            # Tražimo element još jednom po tekstu.
+            refreshed = page.locator(
+                ".select2-results__option"
+                ":visible"
+                ":not([aria-disabled='true'])"
+            ).filter(
+                has_text=re.compile(
+                    re.escape(txt),
+                    re.I,
+                )
+            )
+
+            if refreshed.count() == 0:
+                page.keyboard.press("Escape")
+
+                raise RuntimeError(
+                    f"Opcija '{txt}' nestala "
+                    f"iz Select2 dropdowna"
+                )
+
+            refreshed.first.click()
+
+        page.wait_for_timeout(wait_ms)
+
+        print(
+            f"{data_rpa} postavljen:",
+            txt,
+        )
+
+        return txt
+
+    page.keyboard.press("Escape")
+
+    raise RuntimeError(
+        f"Nema jednoznačnog matcha za "
+        f"{data_rpa}='{target}'. "
+        f"Vidljive opcije="
+        f"{[txt for _, txt in texts]}"
+    )
 
 
 def select_ticket_type(page, target):
@@ -238,54 +358,127 @@ def set_checkbox_by_label(page, text, checked):
 
 
 def set_type(page, target):
-    print("\n" + "=" * 70)
+    print()
+    print("=" * 70)
     print(f"POSTAVLJAM TYPE: {target}")
     print("=" * 70)
 
-    label = page.locator("label:visible").filter(
-        has_text=re.compile(r"^\s*Type\s*$", re.I)
+    label = page.locator(
+        "label:visible"
+    ).filter(
+        has_text=re.compile(
+            r"^\s*Type\s*$",
+            re.I,
+        )
     ).first
 
+    # Request forma očito nema Type.
     if label.count() == 0:
-        raise RuntimeError("Type label nije pronađen")
+        print(
+            "Type polje ne postoji na ovoj ticket formi."
+        )
+        print(
+            "SKIP - Type se neće postavljati."
+        )
+        return None
 
     group = label.locator(
-        "xpath=ancestor::*[contains(@class,'form-group')][1]"
+        "xpath=ancestor::*"
+        "[contains(@class,'form-group')][1]"
     )
 
     if group.count() == 0:
-        group = label.locator("xpath=parent::*")
+        group = label.locator(
+            "xpath=parent::*"
+        )
 
     combo = group.locator(
-        ".select2-selection[role='combobox']"
+        ".select2-selection"
+        "[role='combobox']"
     ).first
 
     if combo.count() == 0:
-        raise RuntimeError("Type combobox nije pronađen")
+        print(
+            "Type label postoji, "
+            "ali combobox nije pronađen."
+        )
+        print(
+            "SKIP - Type se neće postavljati."
+        )
+        return None
 
     combo.click()
-    page.wait_for_timeout(250)
 
-    search = page.locator(".select2-search__field:visible")
-    if search.count() > 0:
-        search.last.fill(target)
-        page.wait_for_timeout(400)
-
-    options = page.locator(
-        ".select2-results__option:visible:not([aria-disabled='true'])"
+    page.wait_for_timeout(
+        250
     )
 
-    for i in range(options.count()):
-        txt = norm(options.nth(i).inner_text())
-        print(f"[{i}] {txt}")
+    search = page.locator(
+        ".select2-search__field:visible"
+    )
 
-        if txt.casefold() == target.casefold():
+    if search.count() > 0:
+        search.last.fill(
+            target
+        )
+
+        page.wait_for_timeout(
+            400
+        )
+
+    options = page.locator(
+        ".select2-results__option:visible"
+        ":not([aria-disabled='true'])"
+    )
+
+    for i in range(
+        options.count()
+    ):
+
+        try:
+            txt = norm(
+                options.nth(i).inner_text(
+                    timeout=1000
+                )
+            )
+        except Exception:
+            continue
+
+        print(
+            f"[{i}] {txt}"
+        )
+
+        if (
+            txt.casefold()
+            ==
+            target.casefold()
+        ):
+
             options.nth(i).click()
-            page.wait_for_timeout(300)
-            return
 
-    page.keyboard.press("Escape")
-    raise RuntimeError(f"Type '{target}' nije pronađen")
+            page.wait_for_timeout(
+                300
+            )
+
+            print(
+                "Type postavljen:",
+                txt
+            )
+
+            return txt
+
+    page.keyboard.press(
+        "Escape"
+    )
+
+    print(
+        f"Type '{target}' nije ponuđen."
+    )
+    print(
+        "SKIP - writer nastavlja dalje."
+    )
+
+    return None
 
 
 def set_assignee(page, target):
@@ -445,11 +638,19 @@ def fill_ticket(page, decision):
 
 
 def main():
-    print("=" * 70)
-    print("SPAN WRITER - JSON DRIVEN")
-    print("=" * 70)
 
     decision = load_decision()
+
+    allowed_ids = {
+        "179296",
+        "179295",
+    }
+
+    if str(decision["draft_id"]) not in allowed_ids:
+        raise RuntimeError(
+            f"DEV SAFETY STOP: draft {decision['draft_id']} "
+            "nije dozvoljen za DEV writer."
+        )
 
     print("\nDecision file:")
     print(DECISION_FILE)
@@ -520,7 +721,11 @@ def main():
             "\nNakon Cancela pritisni ENTER za zatvaranje Chromiuma..."
         )
 
-        context.close()
+        try:
+            context.close()
+        except Exception:
+            # Browser je možda korisnik već ručno zatvorio.
+            pass
 
 
 if __name__ == "__main__":
